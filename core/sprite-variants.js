@@ -3,7 +3,12 @@ function spritePathWithoutQuery(path) {
 }
 
 export function getSpriteFilename(sprite) {
-	return spritePathWithoutQuery(sprite.path).split("/").at(-1);
+	const segment = spritePathWithoutQuery(sprite.path).split("/").at(-1) ?? "";
+	try {
+		return decodeURIComponent(segment);
+	} catch {
+		return segment;
+	}
 }
 
 export function getSpriteStem(sprite) {
@@ -37,7 +42,10 @@ export function chooseExpressionSprite(
 			return (
 				variants.find(
 					(sprite) => getSpriteStem(sprite).toLowerCase() === normalized,
-				) ?? variants.sort((a, b) => a.path.localeCompare(b.path))[0]
+				) ??
+				variants.sort((a, b) =>
+					getSpriteFilename(a).localeCompare(getSpriteFilename(b)),
+				)[0]
 			);
 		}
 

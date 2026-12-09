@@ -12,6 +12,7 @@
             <option value="structured" data-i18n="Main API (Structured)">Main API (Structured)</option>
             <option value="webllm" data-i18n="WebLLM Extension">WebLLM Extension</option>
         </select>
+        <small id="prome-classifier-local-unavailable" style="display: none" data-i18n="Local (ONNX) classification is unavailable in TauriTavern. Select Main API (Raw), Main API (Structured), WebLLM, or None (Manual).">Local (ONNX) classification is unavailable in TauriTavern. Select Main API (Raw), Main API (Structured), WebLLM, or None (Manual).</small>
         <small id="prome-classifier-webllm-help" style="display: none" data-i18n="Uses SillyTavern's WebLLM extension and its selected model. Falls back to Local if WebLLM is unavailable or returns no matching label.">Uses SillyTavern's WebLLM extension and its selected model. Falls back to Local if WebLLM is unavailable or returns no matching label.</small>
 
         <!-- Filter expressions for available sprites -->
@@ -31,7 +32,7 @@
         <div id="prome-classifier-main-api-settings" class="flex-container flexFlowColumn">
             <label for="prome-classifier-profile" data-i18n="Classification connection">Classification connection</label>
             <select id="prome-classifier-profile"></select>
-            <small data-i18n="Uses Local API if the connection fails or returns no matching expression.">Uses Local API if the connection fails or returns no matching expression.</small>
+            <small id="prome-classifier-main-api-help" data-i18n="Uses Local API if the connection fails or returns no matching expression.">Uses Local API if the connection fails or returns no matching expression.</small>
 
             <hr />
         </div>

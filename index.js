@@ -18,6 +18,7 @@ import { power_user } from "../../../power-user.js";
 import {
 	CLASSIFIER_MODES,
 	defaultSettings,
+	extensionFolderName,
 	extensionFolderPath,
 	extensionName,
 } from "./constants.js";
@@ -418,9 +419,9 @@ function onVNUI_Click(event) {
  * toggle to open Prome's extension settings drawer.
  */
 function injectUserSettingsShortcut() {
+	if (document.getElementById("prome-open-settings-shortcut")) return true;
 	const waifuLabel = document.querySelector('label[for="waifuMode"]');
-	if (!waifuLabel || document.getElementById("prome-open-settings-shortcut"))
-		return;
+	if (!waifuLabel) return false;
 
 	const row = document.createElement("div");
 	row.className = "prome-vn-toggle-row";
@@ -463,6 +464,22 @@ function injectUserSettingsShortcut() {
 
 	waifuLabel.before(row);
 	row.append(waifuLabel, shortcut);
+	return true;
+}
+
+let userSettingsObserver = null;
+
+function observeUserSettingsShortcut() {
+	if (injectUserSettingsShortcut() || userSettingsObserver) return;
+	const host = document.getElementById("user-settings-block");
+	if (!host) return;
+	userSettingsObserver = new MutationObserver(() => {
+		if (injectUserSettingsShortcut()) {
+			userSettingsObserver?.disconnect();
+			userSettingsObserver = null;
+		}
+	});
+	userSettingsObserver.observe(host, { childList: true });
 }
 
 jQuery(async () => {
@@ -510,16 +527,16 @@ jQuery(async () => {
 	for (const page of ["keybinds", "commands"]) {
 		$(`#prome-${page}`).on("click", async () => {
 			const html = await renderExtensionTemplateAsync(
-				`third-party/${extensionName}/html`,
+				`third-party/${extensionFolderName}/html`,
 				page,
 			);
 			await callGenericPopup(html, POPUP_TYPE.TEXT);
 		});
 	}
 
-	// Inject shortcut in ST User Settings
-	injectUserSettingsShortcut();
-	eventSource.on(event_types.APP_READY, injectUserSettingsShortcut);
+	// Inject shortcut in ST User Settings (and re-try when TauriTavern Panel Runtime hydrates it)
+	observeUserSettingsShortcut();
+	eventSource.on(event_types.APP_READY, observeUserSettingsShortcut);
 
 	// Register ST event listeners
 	eventSource.on(event_types.CHAT_CHANGED, () => {

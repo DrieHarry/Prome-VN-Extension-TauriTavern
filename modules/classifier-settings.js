@@ -11,6 +11,7 @@ import {
 	DEFAULT_EXPRESSIONS,
 	extensionFolderPath,
 	extensionName,
+	isTauriTavern,
 } from "../constants.js";
 import { PROME_CUSTOM_EXPRESSIONS_CHANGED, promeBus } from "../core/bus.js";
 import { openSpriteGallery } from "./gallery.js";
@@ -33,11 +34,24 @@ export async function initClassifierSettings({
 	}
 
 	const settings = extension_settings[extensionName];
+	const tauriTavern = isTauriTavern();
 	const modeSelect = $("#prome-classifier-mode");
 	const profileSelect = $("#prome-classifier-profile");
 	const mainApiSettings = $("#prome-classifier-main-api-settings");
 	const promptInput = $("#prome-classifier-prompt");
 	const fallbackSelect = $("#prome-fallback-expression");
+
+	if (tauriTavern) {
+		modeSelect
+			.find(`option[value="${CLASSIFIER_MODES.LOCAL}"]`)
+			.text("Local (ONNX — Unavailable in TauriTavern)");
+		$("#prome-classifier-main-api-help").text(
+			"Uses fallback expression if the connection fails or returns no matching expression.",
+		);
+		$("#prome-classifier-webllm-help").text(
+			"Uses SillyTavern's WebLLM extension and its selected model. Uses fallback expression if WebLLM is unavailable or returns no matching label.",
+		);
+	}
 
 	function refreshProfiles() {
 		const savedProfiles = extension_settings.disabledExtensions?.includes(
@@ -71,13 +85,24 @@ export async function initClassifierSettings({
 		const mainApi =
 			mode === CLASSIFIER_MODES.RAW || mode === CLASSIFIER_MODES.STRUCTURED;
 		const webLlm = mode === CLASSIFIER_MODES.WEBLLM;
+		const localSelected = mode === CLASSIFIER_MODES.LOCAL;
 		mainApiSettings.toggle(mainApi);
 		$("#prome-classifier-prompt-settings").toggle(mainApi || webLlm);
 		$("#prome-classifier-webllm-help").toggle(webLlm);
+		$("#prome-classifier-local-unavailable").toggle(
+			tauriTavern && localSelected,
+		);
+		if (tauriTavern) {
+			modeSelect
+				.find(`option[value="${CLASSIFIER_MODES.LOCAL}"]`)
+				.prop("disabled", !localSelected);
+		}
 		$("#prome-filter-available-expressions-setting").toggle(
 			mode !== CLASSIFIER_MODES.NONE,
 		);
-		$("#prome-local-sampling-setting").toggle(mode !== CLASSIFIER_MODES.NONE);
+		$("#prome-local-sampling-setting").toggle(
+			!tauriTavern && mode !== CLASSIFIER_MODES.NONE,
+		);
 	}
 
 	modeSelect.val(settings.classifierMode).on("change", function () {

@@ -2,11 +2,33 @@ import {
 	getRequestHeaders,
 	saveSettingsDebounced,
 } from "../../../../../script.js";
-import { extensionName } from "../constants.js";
+import { extensionName, isTauriTavern } from "../constants.js";
 import { emitPromeEvent, PROME_SPRITE_FOLDER_CHANGED } from "./bus.js";
 
 const SPRITE_PACK_TTL_MS = 60_000;
 const spritePacks = new Map();
+const FORBIDDEN_SPRITE_SEGMENT_CHARS = /[\u0000-\u001f\u007f:*?"<>|\\]/;
+export const INVALID_SPRITE_FOLDER_ERROR = "INVALID_SPRITE_FOLDER";
+
+export function isValidSpriteSegment(segment) {
+	return (
+		typeof segment === "string" &&
+		segment.length > 0 &&
+		segment !== "." &&
+		segment !== ".." &&
+		!segment.includes("/") &&
+		!FORBIDDEN_SPRITE_SEGMENT_CHARS.test(segment)
+	);
+}
+
+export function isValidSpriteFolder(folder) {
+	if (typeof folder !== "string" || !folder) return false;
+	const parts = folder.split("/");
+	if (parts.length < 1 || parts.length > 2) return false;
+	return parts.every(
+		(part) => part.trim().length > 0 && isValidSpriteSegment(part),
+	);
+}
 
 export function resolveSpriteFolder(actorId, defaultFolder, settings) {
 	return settings.spriteFolderOverrides?.[actorId] || defaultFolder || "";
@@ -20,7 +42,8 @@ export function normalizeSpriteFolderOverride(value, defaultFolder) {
 	const parts = folder.split("/");
 	if (
 		parts.length > 2 ||
-		parts.some((part) => !part.trim() || part === "." || part === "..")
+		parts.some((part) => !part.trim() || part === "." || part === "..") ||
+		(isTauriTavern() && !isValidSpriteFolder(folder))
 	) {
 		return null;
 	}
@@ -77,6 +100,13 @@ export function invalidateSpritePack(folderName) {
 }
 
 async function requestSpritePack(folderName) {
+	if (isTauriTavern() && !isValidSpriteFolder(folderName)) {
+		const error = new Error(
+			`Sprite folder "${folderName}" contains characters not allowed by TauriTavern.`,
+		);
+		error.code = INVALID_SPRITE_FOLDER_ERROR;
+		throw error;
+	}
 	const res = await fetch(
 		`/api/sprites/get?name=${encodeURIComponent(folderName)}`,
 		{ cache: "no-cache" },

@@ -13,6 +13,7 @@ import {
 	defaultSettings,
 	extensionFolderPath,
 	extensionName,
+	isTauriTavern,
 } from "../constants.js";
 import {
 	emitPromeEvent,
@@ -26,7 +27,9 @@ import {
 import { getSpriteFilename, getSpriteStem } from "../core/sprite-variants.js";
 import {
 	deleteSprite,
+	INVALID_SPRITE_FOLDER_ERROR,
 	invalidateSpritePack,
+	isValidSpriteSegment,
 	normalizeSpriteFolderOverride,
 	resolveSpriteFolder,
 	setSpriteFolderOverride,
@@ -333,7 +336,14 @@ function bindGalleryEvents(modal) {
 		if (isClosed || revision !== loadRevision) return;
 		reloadBtn.prop("disabled", false);
 		if (err) {
-			status.text("Could not load sprites. Use Reload sprites to retry.");
+			if (err.code === INVALID_SPRITE_FOLDER_ERROR) {
+				status.text(
+					`Folder "${folder}" uses characters not allowed in TauriTavern sprite paths (such as :, ?, *, ", <, >, |, \\, or multiple /). Set a Sprite Folder Override above to manage sprites.`,
+				);
+				modal.find(".prome-gallery-override").prop("open", true);
+			} else {
+				status.text("Could not load sprites. Use Reload sprites to retry.");
+			}
 			return;
 		}
 		zipBtn.add(addExpressionBtn).prop("disabled", false);
@@ -392,7 +402,11 @@ function bindGalleryEvents(modal) {
 			selectedTarget()?.dataset.folder,
 		);
 		if (folder === null) {
-			toastr.warning("Enter a folder or Folder/Subfolder under characters.");
+			toastr.warning(
+				isTauriTavern()
+					? 'Enter a valid folder or Folder/Subfolder under characters (avoid :, ?, *, ", <, >, |, \\).'
+					: "Enter a folder or Folder/Subfolder under characters.",
+			);
 			return;
 		}
 		setFolderOverride(folder);
@@ -447,6 +461,12 @@ function bindGalleryEvents(modal) {
 		if (isClosed || typeof name !== "string") return;
 		const label = name.trim().toLowerCase();
 		if (!label) return;
+		if (isTauriTavern() && !isValidSpriteSegment(label)) {
+			toastr.warning(
+				'Expression names cannot contain /, \\, :, *, ?, ", <, >, |, or be "." / "..".',
+			);
+			return;
+		}
 		const removed = settings.removedCustomExpressions ?? [];
 		if (
 			DEFAULT_EXPRESSIONS.includes(label) ||

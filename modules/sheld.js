@@ -8,7 +8,40 @@ import {
 	renderExtensionTemplateAsync,
 } from "../../../../extensions.js";
 import { t } from "../../../../i18n.js";
-import { extensionFolderPath, extensionName } from "../constants.js";
+import {
+	extensionFolderName,
+	extensionFolderPath,
+	extensionName,
+} from "../constants.js";
+
+const CHAT_LAYOUT_CHANGED_EVENT = "sillytavern:chat-layout-changed";
+
+function isBoundedChatSurface(chat) {
+	return chat?.dataset?.ttChatSurface === "bounded";
+}
+
+function refreshBoundedChatSurface(chat, distanceFromBottom = 0) {
+	if (!isBoundedChatSurface(chat)) return;
+	const restoreScroll = () => {
+		chat.scrollTop = Math.max(
+			0,
+			chat.scrollHeight - chat.clientHeight - distanceFromBottom,
+		);
+	};
+	restoreScroll();
+	window.dispatchEvent(new Event(CHAT_LAYOUT_CHANGED_EVENT));
+	requestAnimationFrame(() => {
+		requestAnimationFrame(() => {
+			if (
+				!document.body.classList.contains("prome-vn-active") ||
+				!document.body.classList.contains("prome-traditional-vn") ||
+				document.body.classList.contains("prome-chat-history-open")
+			) {
+				restoreScroll();
+			}
+		});
+	});
+}
 
 function setSheldHidden(hidden) {
 	const settings = extension_settings[extensionName];
@@ -24,7 +57,7 @@ async function initTraditionalVN(settings) {
 	if (!chat || !wand) return;
 
 	const html = await renderExtensionTemplateAsync(
-		`third-party/${extensionName}/html`,
+		`third-party/${extensionFolderName}/html`,
 		"wand_buttons",
 	);
 	const menuItem = $(html).appendTo(wand);
@@ -37,11 +70,18 @@ async function initTraditionalVN(settings) {
 	}
 
 	function applyMode() {
+		const wasHidingHistory =
+			document.body.classList.contains("prome-vn-active") &&
+			document.body.classList.contains("prome-traditional-vn") &&
+			!document.body.classList.contains("prome-chat-history-open");
 		document.body.classList.toggle(
 			"prome-traditional-vn",
 			settings.showOnlyLastMessage,
 		);
 		showHistory(false);
+		if (wasHidingHistory && !settings.showOnlyLastMessage) {
+			refreshBoundedChatSurface(chat, 0);
+		}
 	}
 
 	historyButton.on("click", () => {
@@ -49,7 +89,14 @@ async function initTraditionalVN(settings) {
 			chat.scrollHeight - chat.clientHeight - chat.scrollTop;
 		const show = !document.body.classList.contains("prome-chat-history-open");
 		showHistory(show);
-		chat.scrollTop = chat.scrollHeight - chat.clientHeight - distanceFromBottom;
+		if (show && isBoundedChatSurface(chat)) {
+			refreshBoundedChatSurface(chat, distanceFromBottom);
+			return;
+		}
+		chat.scrollTop = Math.max(
+			0,
+			chat.scrollHeight - chat.clientHeight - distanceFromBottom,
+		);
 	});
 
 	$("#prome-sheld-last_mes")
@@ -60,7 +107,15 @@ async function initTraditionalVN(settings) {
 			saveSettingsDebounced();
 		});
 	eventSource.on(event_types.CHAT_CHANGED, () => showHistory(false));
-	$("#prome-enable-vn").on("click", () => showHistory(false));
+	$("#prome-enable-vn").on("click", (event) => {
+		const wasHidingHistory =
+			settings.showOnlyLastMessage &&
+			!document.body.classList.contains("prome-chat-history-open");
+		showHistory(false);
+		if (wasHidingHistory && !event.target.checked) {
+			queueMicrotask(() => refreshBoundedChatSurface(chat, 0));
+		}
+	});
 	applyMode();
 }
 

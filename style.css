@@ -116,7 +116,7 @@ body.prome-vn-active.prome-traditional-vn #prome_wand_container {
 
 body.prome-vn-active.prome-traditional-vn:not(.prome-chat-history-open)
 	#chat
-	> :is(.mes:not(.last_mes), #show_more_messages) {
+	> :is(.mes:not(.last_mes), #show_more_messages, tt-chat-spacer) {
 	display: none !important;
 }
 

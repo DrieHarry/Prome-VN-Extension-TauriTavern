@@ -1,5 +1,27 @@
 export const extensionName = "Prome-VN-Extension";
-export const extensionFolderPath = `scripts/extensions/third-party/${extensionName}`;
+
+export function isTauriTavern() {
+	return (
+		typeof window !== "undefined" &&
+		Boolean(window.__TAURITAVERN__ || window.__TAURI_INTERNALS__)
+	);
+}
+
+function resolveExtensionFolderName() {
+	try {
+		const { pathname } = new URL(import.meta.url);
+		const match = pathname.match(
+			/\/scripts\/extensions\/third-party\/([^/]+)\//,
+		);
+		if (match?.[1]) return decodeURIComponent(match[1]);
+	} catch {
+		// Fall back to the canonical extension folder name.
+	}
+	return extensionName;
+}
+
+export const extensionFolderName = resolveExtensionFolderName();
+export const extensionFolderPath = `scripts/extensions/third-party/${extensionFolderName}`;
 export const VN_MODES = {
 	NONE: 0,
 	HORIZONTAL: 1,
@@ -136,7 +158,9 @@ const defaultTintPresets = [
 
 export const defaultSettings = {
 	enableVN_UI: false,
-	classifierMode: CLASSIFIER_MODES.LOCAL,
+	classifierMode: isTauriTavern()
+		? CLASSIFIER_MODES.RAW
+		: CLASSIFIER_MODES.LOCAL,
 	classifierProfile: "",
 	classifierPrompt: DEFAULT_CLASSIFIER_PROMPT,
 	filterAvailableExpressions: true,

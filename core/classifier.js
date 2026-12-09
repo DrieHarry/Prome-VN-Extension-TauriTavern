@@ -29,10 +29,64 @@ import {
 	DEFAULT_CLASSIFIER_PROMPT,
 	DEFAULT_EXPRESSIONS,
 	extensionName,
+	isTauriTavern,
 } from "../constants.js";
 import { sampleLocalClassificationText } from "./classification-text.js";
 
 const MAX_RESPONSE_TOKENS = 96;
+const GEMINI_25_PRO_MIN_RESPONSE_TOKENS = 256;
+let warnedLocalUnavailable = false;
+
+function resolveClassifierReasoningEffort(source, model) {
+	const normalizedSource = String(source ?? "").trim().toLowerCase();
+	const normalizedModel = String(model ?? "").trim().toLowerCase();
+
+	if (normalizedSource === "openai" || normalizedSource === "azure_openai") {
+		return "min";
+	}
+	if (
+		normalizedSource === "makersuite" ||
+		(normalizedSource === "vertexai" && !normalizedModel.startsWith("claude-"))
+	) {
+		// TauriTavern maps `min` on gemini-2.5-flash-lite to a 512-token thinking budget,
+		// which exceeds MAX_RESPONSE_TOKENS; `auto` keeps thinking off by default.
+		return normalizedModel.includes("gemini-2.5-flash-lite") ? "auto" : "min";
+	}
+
+	// Omitting reasoning_effort (`auto`) prevents strict validation failures and forced
+	// thinking on Claude, and avoids forwarding raw `"min"` to Custom/OpenCode/xAI/OpenRouter.
+	return "auto";
+}
+
+function resolveClassifierMaxTokens(api, source, model) {
+	if (api !== "openai") return MAX_RESPONSE_TOKENS;
+	const normalizedSource = String(source ?? "").trim().toLowerCase();
+	const normalizedModel = String(model ?? "").trim().toLowerCase();
+	if (
+		(normalizedSource === "makersuite" || normalizedSource === "vertexai") &&
+		normalizedModel.includes("gemini-2.5-pro")
+	) {
+		// TauriTavern sets thinkingBudget=128 on gemini-2.5-pro for `min`, which must be < maxOutputTokens.
+		return GEMINI_25_PRO_MIN_RESPONSE_TOKENS;
+	}
+	return MAX_RESPONSE_TOKENS;
+}
+
+function extractStructuredContent(data) {
+	if (data == null || typeof data !== "object") return data;
+	const claudeToolInput = Array.isArray(data.content)
+		? data.content.find((block) => block?.type === "tool_use")?.input
+		: undefined;
+	if (claudeToolInput !== undefined) return claudeToolInput;
+
+	const toolArgs =
+		data.choices?.[0]?.message?.tool_calls?.[0]?.function?.arguments;
+	if (toolArgs !== undefined) return toolArgs;
+
+	const extracted = extractMessageFromData(data, "openai");
+	if (extracted) return extracted;
+	return typeof data.content === "string" ? data.content : null;
+}
 
 export async function classifyExpression(text, spriteLabels, settings) {
 	if (!text?.trim()) return null;
@@ -59,6 +113,19 @@ export async function classifyExpression(text, spriteLabels, settings) {
 		mode !== CLASSIFIER_MODES.RAW &&
 		mode !== CLASSIFIER_MODES.STRUCTURED
 	) {
+		if (isTauriTavern()) {
+			if (!warnedLocalUnavailable) {
+				warnedLocalUnavailable = true;
+				toastr.warning(
+					"Local (ONNX) classifier is unavailable in TauriTavern. Switch Classifier API to Main API (Raw), Main API (Structured), WebLLM, or None (Manual) in Prome settings.",
+					"Prome Expression Classifier",
+				);
+				console.warn(
+					`[${extensionName}] Local (ONNX) classifier (/api/extra/classify) is unavailable in TauriTavern.`,
+				);
+			}
+			return null;
+		}
 		return runLocal();
 	}
 
@@ -102,15 +169,20 @@ export async function classifyExpression(text, spriteLabels, settings) {
 		const label = parseLabel(content, labels, structured);
 		if (label) return label;
 		console.warn(
-			`[${extensionName}] Classifier returned no matching expression. Using Local.`,
+			isTauriTavern()
+				? `[${extensionName}] Classifier returned no matching expression. Using fallback expression.`
+				: `[${extensionName}] Classifier returned no matching expression. Using Local.`,
 		);
 	} catch (error) {
 		const backend = webLlm ? "WebLLM" : "Main API";
 		console.warn(
-			`[${extensionName}] ${backend} classification failed. Using Local.`,
+			isTauriTavern()
+				? `[${extensionName}] ${backend} classification failed. Using fallback expression.`
+				: `[${extensionName}] ${backend} classification failed. Using Local.`,
 			error,
 		);
 	}
+	if (isTauriTavern()) return null;
 	return runLocal();
 }
 
@@ -148,17 +220,34 @@ async function requestClassification(messages, labels, structured, profileId) {
 	const context = getContext();
 	if (profileId) {
 		const profile = ConnectionManagerRequestService.getProfile(profileId);
-		const { selected: api, type } =
-			ConnectionManagerRequestService.validateProfile(profile);
+		const {
+			selected: api,
+			type,
+			source,
+		} = ConnectionManagerRequestService.validateProfile(profile);
 		const constraint = getOutputConstraint(api, type, labels, structured);
+		const useRawStructured = structured && api === "openai";
+		const reasoningEffort =
+			api === "openai"
+				? resolveClassifierReasoningEffort(source, profile.model)
+				: "auto";
+		const maxTokens = resolveClassifierMaxTokens(api, source, profile.model);
 		const response = await ConnectionManagerRequestService.sendRequest(
 			profileId,
 			messages,
-			MAX_RESPONSE_TOKENS,
-			{ stream: false, includePreset: false },
-			{ include_reasoning: false, ...constraint },
+			maxTokens,
+			{ stream: false, includePreset: false, extractData: !useRawStructured },
+			{
+				include_reasoning: false,
+				...(reasoningEffort !== "auto"
+					? { reasoning_effort: reasoningEffort }
+					: {}),
+				...constraint,
+			},
 		);
-		return response.content;
+		return useRawStructured
+			? extractStructuredContent(response)
+			: response.content;
 	}
 
 	const api = context.mainApi;
@@ -169,18 +258,20 @@ async function requestClassification(messages, labels, structured, profileId) {
 		structured,
 	);
 	if (api === "openai") {
+		const model = getChatCompletionModel(oai_settings);
+		const source = oai_settings.chat_completion_source;
 		const settings = {
 			...oai_settings,
-			openai_max_tokens: MAX_RESPONSE_TOKENS,
+			openai_max_tokens: resolveClassifierMaxTokens(api, source, model),
 			show_thoughts: false,
-			reasoning_effort: "min",
+			reasoning_effort: resolveClassifierReasoningEffort(source, model),
 			bias_preset_selected: "",
 			enable_web_search: false,
 			request_images: false,
 		};
 		const { generate_data: payload } = await createGenerationParameters(
 			settings,
-			getChatCompletionModel(settings),
+			model,
 			"quiet",
 			messages,
 			{ jsonSchema: constraint.json_schema },
@@ -188,8 +279,13 @@ async function requestClassification(messages, labels, structured, profileId) {
 		delete payload.stop;
 		delete payload.tools;
 		delete payload.tool_choice;
-		const response = await context.ChatCompletionService.sendRequest(payload);
-		return response.content;
+		const response = await context.ChatCompletionService.sendRequest(
+			payload,
+			!structured,
+		);
+		return structured
+			? extractStructuredContent(response)
+			: response.content;
 	}
 
 	const prompt = power_user.instruct.enabled
@@ -287,6 +383,7 @@ export async function classifyLocal(
 	availableLabels = null,
 	removedLabels = [],
 ) {
+	if (isTauriTavern()) return null;
 	try {
 		const response = await fetch("/api/extra/classify", {
 			method: "POST",
